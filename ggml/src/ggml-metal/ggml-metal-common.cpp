@@ -77,6 +77,10 @@ static bool ggml_metal_packed_enabled() {
     return enabled;
 }
 
+bool ggml_metal_packed_q4_enabled(void) {
+    return ggml_metal_packed_enabled();
+}
+
 bool ggml_metal_op_mul_mat_use_packed(const struct ggml_tensor * op) {
     if (op->op != GGML_OP_MUL_MAT || !ggml_metal_packed_enabled()) {
         return false;
@@ -84,11 +88,15 @@ bool ggml_metal_op_mul_mat_use_packed(const struct ggml_tensor * op) {
     const ggml_tensor * src0 = op->src[0];
     const ggml_tensor * src1 = op->src[1];
 
-    return src0->type == GGML_TYPE_Q4_0 && src1->type == GGML_TYPE_F32 && op->type == GGML_TYPE_F32 &&
-        src0->ne[0] % 32 == 0 && src0->ne[1] % 32 == 0 && src1->ne[1] >= GGML_METAL_PACKED_MIN_TOKENS &&
+    const bool type_ok =
+        (src0->type == GGML_TYPE_Q4_0 && src0->ne[0] %  32 == 0) ||
+        (src0->type == GGML_TYPE_Q4_K && src0->ne[0] % 256 == 0);
+
+    return type_ok && src1->type == GGML_TYPE_F32 && op->type == GGML_TYPE_F32 &&
+        src0->ne[1] % 32 == 0 && src1->ne[1] >= GGML_METAL_PACKED_MIN_TOKENS &&
         src0->ne[2] == 1 && src0->ne[3] == 1 && src1->ne[2] == 1 && src1->ne[3] == 1 &&
         !ggml_is_transposed(src0) && !ggml_is_transposed(src1) &&
-        src0->nb[0] == ggml_type_size(GGML_TYPE_Q4_0) && src1->nb[0] == sizeof(float) && src1->nb[1] % 16 == 0 &&
+        src0->nb[0] == ggml_type_size(src0->type) && src1->nb[0] == sizeof(float) && src1->nb[1] % 16 == 0 &&
         op->nb[0] == sizeof(float) && op->nb[1] % 4 == 0;
 }
 

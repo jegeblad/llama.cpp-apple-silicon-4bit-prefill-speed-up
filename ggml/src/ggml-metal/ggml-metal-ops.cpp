@@ -2849,11 +2849,11 @@ size_t ggml_metal_op_mul_mat_packed_extra(const struct ggml_tensor * op) {
     const int64_t k    = op->src[0]->ne[0];
     const int64_t npad = (op->src[1]->ne[1] + 127)/128*128;
 
-    // rounded activations (int8) + one scale per 32 inputs, each part 16-byte aligned
-    return GGML_PAD(npad*k, 16) + GGML_PAD(npad*(k/32)*sizeof(float), 16);
+    // rounded activations (int8) + one scale and one exact sum per 32 inputs, each part 16-byte aligned
+    return GGML_PAD(npad*k, 16) + 2*GGML_PAD(npad*(k/32)*sizeof(float), 16);
 }
 
-// packed Q4_0 prefill: round the activations into the scratch memory behind dst, then multiply with two weights per FP32
+// packed Q4_0/Q4_K prefill: round the activations into the scratch memory behind dst, then multiply with two weights per FP32
 static int ggml_metal_op_mul_mat_packed(ggml_metal_op_t ctx, int idx) {
     ggml_tensor * op = ctx->node(idx);
 
@@ -2881,6 +2881,9 @@ static int ggml_metal_op_mul_mat_packed(ggml_metal_op_t ctx, int idx) {
     ggml_metal_buffer_id bid_xs = bid_xq;
     bid_xs.offs += GGML_PAD((size_t) npad*k, 16);
 
+    ggml_metal_buffer_id bid_xsum = bid_xs;
+    bid_xsum.offs += GGML_PAD((size_t) npad*(k/32)*sizeof(float), 16);
+
     {
         auto pipeline = ggml_metal_library_get_pipeline_packed_round_x(lib);
 
@@ -2889,6 +2892,7 @@ static int ggml_metal_op_mul_mat_packed(ggml_metal_op_t ctx, int idx) {
         ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[1]), 1);
         ggml_metal_encoder_set_buffer  (enc, bid_xq, 2);
         ggml_metal_encoder_set_buffer  (enc, bid_xs, 3);
+        ggml_metal_encoder_set_buffer  (enc, bid_xsum, 4);
 
         // one thread per (32 inputs, token)
         const int nth = 64;
@@ -2906,7 +2910,8 @@ static int ggml_metal_op_mul_mat_packed(ggml_metal_op_t ctx, int idx) {
         ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[0]), 1);
         ggml_metal_encoder_set_buffer  (enc, bid_xq, 2);
         ggml_metal_encoder_set_buffer  (enc, bid_xs, 3);
-        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op), 4);
+        ggml_metal_encoder_set_buffer  (enc, bid_xsum, 4);
+        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op), 5);
         ggml_metal_encoder_set_threadgroup_memory_size(enc, pipeline.smem, 0);
 
         ggml_metal_encoder_dispatch_threadgroups(enc, m/pipeline.nr0, npad/pipeline.nr1, 1, 32, pipeline.nsg, 1);

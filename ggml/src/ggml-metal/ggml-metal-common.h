@@ -54,8 +54,9 @@ void ggml_graph_optimize(struct ggml_cgraph * gf);
 bool ggml_metal_op_mul_mat_use_fwht (const struct ggml_tensor * op, size_t max_tg_mem);
 bool ggml_metal_op_mul_mat_use_mm   (const struct ggml_tensor * op, bool has_simdgroup_mm);
 
-// packed Q4_0 prefill: two 4-bit weights per FP32 multiply (kernels/mul_mm_packed.metal); GGML_METAL_PACKED_Q4=0 disables it
+// packed Q4_0/Q4_K prefill: two 4-bit weights per FP32 multiply (kernels/mul_mm_packed.metal); GGML_METAL_PACKED_Q4=0 disables it
 bool ggml_metal_op_mul_mat_use_packed(const struct ggml_tensor * op);
+bool ggml_metal_packed_q4_enabled(void);
 bool ggml_metal_op_mul_mat_id_use_mm(const struct ggml_tensor * op, bool has_simdgroup_mm);
 
 bool ggml_metal_op_mul_mat_use_mma    (const struct ggml_tensor * op);

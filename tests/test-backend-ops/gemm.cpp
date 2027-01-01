@@ -52,6 +52,14 @@ struct test_mul_mat_reorder_then_big_batch : public test_case {
 };
 
 // GGML_OP_MUL_MAT
+// Metal's packed Q4_0/Q4_K prefill (two 4-bit weights per FP32 multiply) rounds the activations to integers per 32 inputs
+// (at most 8 bits, fewer where the sum of |x| is large). Uniformly random test activations are its worst case: NMSE ~5.5-6e-4.
+// On a real model (Qwen3.8-27B Q4_0) the mean KL divergence to the unpacked kernel is 0.0037.
+static bool mul_mat_uses_metal_packed_q4(ggml_backend_t backend, ggml_type type_a, ggml_type type_b, int64_t n) {
+    return (type_a == GGML_TYPE_Q4_0 || type_a == GGML_TYPE_Q4_K) && type_b == GGML_TYPE_F32 && n >= 64 &&
+        backend_has_feature(backend, "PACKED_Q4");
+}
+
 struct test_mul_mat : public test_case {
     // lives in gemm.cpp, its fused cases too
     test_group group(ggml_tensor *) override { return TEST_GROUP_GEMM; }
@@ -96,6 +104,9 @@ struct test_mul_mat : public test_case {
         // src1 may be converted to FP8 (cuBLASLt above 8 columns, Vulkan fp8 matmul at any n)
         if (type_a == GGML_TYPE_F8_E4M3 && backend_has_feature(backend, "NATIVE_FP8")) {
             return 5e-3;
+        }
+        if (mul_mat_uses_metal_packed_q4(backend, type_a, type_b, n)) {
+            return 1e-3;
         }
         return max_nmse_err();
     }
@@ -571,6 +582,13 @@ struct test_mul_mat_reused_weight : public test_case {
 
     double max_nmse_err() override {
         return 5e-4;
+    }
+
+    double max_nmse_err(ggml_backend_t backend) override {
+        if (mul_mat_uses_metal_packed_q4(backend, type_a, GGML_TYPE_F32, n)) {
+            return 1e-3;
+        }
+        return max_nmse_err();
     }
 
     uint64_t op_flops(ggml_tensor * t) override {
