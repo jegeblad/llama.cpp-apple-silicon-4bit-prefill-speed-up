@@ -52,6 +52,12 @@ struct test_mul_mat_reorder_then_big_batch : public test_case {
 };
 
 // GGML_OP_MUL_MAT
+// Metal packed Q4_0/Q4_K prefill rounds the activations; uniformly random inputs are its worst case (NMSE ~6e-4)
+static bool mul_mat_uses_metal_packed_q4(ggml_backend_t backend, ggml_type type_a, ggml_type type_b, int64_t n) {
+    return (type_a == GGML_TYPE_Q4_0 || type_a == GGML_TYPE_Q4_K) && type_b == GGML_TYPE_F32 && n >= 64 &&
+        backend_has_feature(backend, "PACKED_Q4");
+}
+
 struct test_mul_mat : public test_case {
     // lives in gemm.cpp, its fused cases too
     test_group group(ggml_tensor *) override { return TEST_GROUP_GEMM; }
@@ -96,6 +102,9 @@ struct test_mul_mat : public test_case {
         // src1 may be converted to FP8 (cuBLASLt above 8 columns, Vulkan fp8 matmul at any n)
         if (type_a == GGML_TYPE_F8_E4M3 && backend_has_feature(backend, "NATIVE_FP8")) {
             return 5e-3;
+        }
+        if (mul_mat_uses_metal_packed_q4(backend, type_a, type_b, n)) {
+            return 1e-3;
         }
         return max_nmse_err();
     }
@@ -571,6 +580,13 @@ struct test_mul_mat_reused_weight : public test_case {
 
     double max_nmse_err() override {
         return 5e-4;
+    }
+
+    double max_nmse_err(ggml_backend_t backend) override {
+        if (mul_mat_uses_metal_packed_q4(backend, type_a, GGML_TYPE_F32, n)) {
+            return 1e-3;
+        }
+        return max_nmse_err();
     }
 
     uint64_t op_flops(ggml_tensor * t) override {
@@ -2505,6 +2521,12 @@ void add_eval_cases_gemm(std::vector<std::unique_ptr<test_case>> & test_cases) {
 #endif
 
 void add_perf_cases_gemm(std::vector<std::unique_ptr<test_case>> & test_cases) {
+    // MLP of a 27B dense model (5120 <-> 17408), 2048 tokens
+    for (ggml_type t : {GGML_TYPE_Q4_0, GGML_TYPE_Q4_K}) {
+        test_cases.emplace_back(new test_mul_mat(t, GGML_TYPE_F32, 17408, 2048, 5120, {1, 1}, {1, 1}));
+        test_cases.emplace_back(new test_mul_mat(t, GGML_TYPE_F32, 5120, 2048, 17408, {1, 1}, {1, 1}));
+    }
+
     // NemoChonk hyper-connection shapes: n = n_embd (3072) x n_tokens (1 = decode, 512 = one prefill ubatch)
     for (int64_t n : {3072, 3072*512}) {
         test_cases.emplace_back(new test_mul_mat(GGML_TYPE_F32,  GGML_TYPE_F32, 1, n, 3, {1, 1}, {1, 1})); // read

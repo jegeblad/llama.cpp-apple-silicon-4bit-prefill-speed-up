@@ -624,6 +624,17 @@ typedef struct {
     uint64_t nb21;
 } ggml_metal_kargs_mul_mm_id_zero;
 
+// kernel_packed_round_x_f32, kernel_mul_mm_packed_*
+typedef struct {
+    int32_t  ne00; // inputs (k)
+    int32_t  ne01; // outputs (m)
+    int32_t  ne11; // tokens (n)
+    int32_t  npad; // tokens rounded up to 128
+    uint64_t nb01; // bytes per weight row
+    uint64_t nb11; // bytes per activation row
+    uint64_t nb1;  // bytes per output row
+} ggml_metal_kargs_mul_mm_packed;
+
 typedef struct {
     int32_t  ne00;
     int32_t  ne02;

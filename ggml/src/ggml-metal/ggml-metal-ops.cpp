@@ -2842,6 +2842,84 @@ static void ggml_metal_op_mul_mat_scale(ggml_metal_op_t ctx, const ggml_tensor *
     ggml_metal_encoder_dispatch_threadgroups(enc, op->ne[1], op->ne[2]*op->ne[3], 1, nth, 1, 1);
 }
 
+size_t ggml_metal_op_mul_mat_packed_extra(const struct ggml_tensor * op) {
+    if (!ggml_metal_op_mul_mat_use_packed(op)) {
+        return 0;
+    }
+    const int64_t k    = op->src[0]->ne[0];
+    const int64_t npad = (op->src[1]->ne[1] + 127)/128*128;
+
+    // int8 activations, one scale and one sum per 32 inputs, each part 16-byte aligned
+    return GGML_PAD(npad*k, 16) + 2*GGML_PAD(npad*(k/32)*sizeof(float), 16);
+}
+
+// packed Q4_0/Q4_K prefill: round the activations into scratch behind dst, then multiply
+static int ggml_metal_op_mul_mat_packed(ggml_metal_op_t ctx, int idx) {
+    ggml_tensor * op = ctx->node(idx);
+
+    ggml_metal_library_t lib = ctx->lib;
+    ggml_metal_encoder_t enc = ctx->enc;
+
+    const int32_t k    = op->src[0]->ne[0];
+    const int32_t m    = op->src[0]->ne[1];
+    const int32_t n    = op->src[1]->ne[1];
+    const int32_t npad = (n + 127)/128*128;
+
+    ggml_metal_kargs_mul_mm_packed args = {
+        /*.ne00 =*/ k,
+        /*.ne01 =*/ m,
+        /*.ne11 =*/ n,
+        /*.npad =*/ npad,
+        /*.nb01 =*/ op->src[0]->nb[1],
+        /*.nb11 =*/ op->src[1]->nb[1],
+        /*.nb1  =*/ op->nb[1],
+    };
+
+    ggml_metal_buffer_id bid_xq = ggml_metal_get_buffer_id(op);
+    bid_xq.offs += ggml_nbytes(op);
+
+    ggml_metal_buffer_id bid_xs = bid_xq;
+    bid_xs.offs += GGML_PAD((size_t) npad*k, 16);
+
+    ggml_metal_buffer_id bid_xsum = bid_xs;
+    bid_xsum.offs += GGML_PAD((size_t) npad*(k/32)*sizeof(float), 16);
+
+    {
+        auto pipeline = ggml_metal_library_get_pipeline_packed_round_x(lib);
+
+        ggml_metal_encoder_set_pipeline(enc, pipeline);
+        ggml_metal_encoder_set_bytes   (enc, &args, sizeof(args), 0);
+        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[1]), 1);
+        ggml_metal_encoder_set_buffer  (enc, bid_xq, 2);
+        ggml_metal_encoder_set_buffer  (enc, bid_xs, 3);
+        ggml_metal_encoder_set_buffer  (enc, bid_xsum, 4);
+
+        // one thread per (32 inputs, token)
+        const int nth = 64;
+        ggml_metal_encoder_dispatch_threadgroups(enc, (k/32 + nth - 1)/nth, npad, 1, nth, 1, 1);
+    }
+
+    // the multiply reads what the rounding pass wrote
+    ggml_metal_op_concurrency_reset(ctx);
+
+    {
+        auto pipeline = ggml_metal_library_get_pipeline_mul_mm_packed(lib, op);
+
+        ggml_metal_encoder_set_pipeline(enc, pipeline);
+        ggml_metal_encoder_set_bytes   (enc, &args, sizeof(args), 0);
+        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op->src[0]), 1);
+        ggml_metal_encoder_set_buffer  (enc, bid_xq, 2);
+        ggml_metal_encoder_set_buffer  (enc, bid_xs, 3);
+        ggml_metal_encoder_set_buffer  (enc, bid_xsum, 4);
+        ggml_metal_encoder_set_buffer  (enc, ggml_metal_get_buffer_id(op), 5);
+        ggml_metal_encoder_set_threadgroup_memory_size(enc, pipeline.smem, 0);
+
+        ggml_metal_encoder_dispatch_threadgroups(enc, m/pipeline.nr0, npad/pipeline.nr1, 1, 32, pipeline.nsg, 1);
+    }
+
+    return 1;
+}
+
 static int ggml_metal_op_mul_mat_impl(ggml_metal_op_t ctx, int idx) {
     ggml_tensor * op = ctx->node(idx);
 
@@ -2856,6 +2934,10 @@ static int ggml_metal_op_mul_mat_impl(ggml_metal_op_t ctx, int idx) {
 
     if (props_dev->has_simdgroup_mm && ggml_metal_op_mul_mat_use_mma(op)) {
         return ggml_metal_op_mul_mat_mma(ctx, idx);
+    }
+
+    if (props_dev->has_simdgroup_mm && ggml_metal_op_mul_mat_use_packed(op)) {
+        return ggml_metal_op_mul_mat_packed(ctx, idx);
     }
 
     GGML_TENSOR_LOCALS( int32_t, ne0, op->src[0], ne);

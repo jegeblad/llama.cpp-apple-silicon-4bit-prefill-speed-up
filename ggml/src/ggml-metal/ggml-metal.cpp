@@ -7,6 +7,7 @@
 #include "ggml-metal-fusion.h"
 #include "ggml-metal-context.h"
 #include "ggml-metal-ops.h"
+#include "ggml-metal-common.h"
 #include "ggml-metal-tuning.h"
 
 #include <mutex>
@@ -288,6 +289,10 @@ static size_t ggml_backend_metal_buffer_type_get_alloc_size(ggml_backend_buffer_
 
     // some operations require additional memory for fleeting data:
     switch (tensor->op) {
+        case GGML_OP_MUL_MAT:
+            {
+                res += ggml_metal_op_mul_mat_packed_extra(tensor);
+            } break;
         case GGML_OP_MUL_MAT_ID:
             {
                 res += ggml_metal_op_mul_mat_id_extra_tpe(tensor);
@@ -953,15 +958,21 @@ static ggml_backend_dev_t ggml_backend_metal_reg_device_get(ggml_backend_reg_t r
     return ctx->devices[index];
 }
 
-static ggml_backend_feature g_ggml_backend_metal_features[] = {
-#if defined(GGML_METAL_EMBED_LIBRARY)
-    { "EMBED_LIBRARY", "1" },
-#endif
-    { NULL, NULL },
-};
-
 static ggml_backend_feature * ggml_backend_metal_get_features(ggml_backend_reg_t reg) {
-    return g_ggml_backend_metal_features;
+    // PACKED_Q4: the packed Q4_0/Q4_K prefill is on
+    static ggml_backend_feature features[3] = {};
+    static std::once_flag once;
+    std::call_once(once, [] {
+        int i = 0;
+#if defined(GGML_METAL_EMBED_LIBRARY)
+        features[i++] = { "EMBED_LIBRARY", "1" };
+#endif
+        if (ggml_metal_packed_q4_enabled()) {
+            features[i++] = { "PACKED_Q4", "1" };
+        }
+        features[i] = { NULL, NULL };
+    });
+    return features;
 
     GGML_UNUSED(reg);
 }

@@ -5,6 +5,8 @@
 #include "ggml-impl.h"
 #include "ggml-backend-impl.h"
 
+#include <cstdlib>
+#include <cstring>
 #include <vector>
 
 bool ggml_metal_tensor_is_aligned(const ggml_tensor * t) {
@@ -62,6 +64,41 @@ bool ggml_metal_op_mul_mat_use_mm(const struct ggml_tensor * op, bool has_simdgr
     return !ggml_is_transposed(op->src[0]) &&
            !ggml_is_transposed(op->src[1]) &&
            has_simdgroup_mm && ne11 > 8 && ne00 >= 32;
+}
+
+// below this, the rounding pass and the 128-token tiles cost more than they save
+static constexpr int64_t GGML_METAL_PACKED_MIN_TOKENS = 64;
+
+// opt-in: rounding the activations changes results slightly
+static bool ggml_metal_packed_enabled() {
+    static const bool enabled = [] {
+        const char * e = getenv("GGML_METAL_PACKED_Q4");
+        return e != nullptr && e[0] != 0 && strcmp(e, "0") != 0;
+    }();
+    return enabled;
+}
+
+bool ggml_metal_packed_q4_enabled(void) {
+    return ggml_metal_packed_enabled();
+}
+
+bool ggml_metal_op_mul_mat_use_packed(const struct ggml_tensor * op) {
+    if (op->op != GGML_OP_MUL_MAT || !ggml_metal_packed_enabled()) {
+        return false;
+    }
+    const ggml_tensor * src0 = op->src[0];
+    const ggml_tensor * src1 = op->src[1];
+
+    const bool type_ok =
+        (src0->type == GGML_TYPE_Q4_0 && src0->ne[0] %  32 == 0) ||
+        (src0->type == GGML_TYPE_Q4_K && src0->ne[0] % 256 == 0);
+
+    return type_ok && src1->type == GGML_TYPE_F32 && op->type == GGML_TYPE_F32 &&
+        src0->ne[1] % 32 == 0 && src1->ne[1] >= GGML_METAL_PACKED_MIN_TOKENS &&
+        src0->ne[2] == 1 && src0->ne[3] == 1 && src1->ne[2] == 1 && src1->ne[3] == 1 &&
+        !ggml_is_transposed(src0) && !ggml_is_transposed(src1) &&
+        src0->nb[0] == ggml_type_size(src0->type) && src1->nb[0] == sizeof(float) && src1->nb[1] % 16 == 0 &&
+        op->nb[0] == sizeof(float) && op->nb[1] % 4 == 0;
 }
 
 bool ggml_metal_op_mul_mat_id_use_mm(const struct ggml_tensor * op, bool has_simdgroup_mm) {
