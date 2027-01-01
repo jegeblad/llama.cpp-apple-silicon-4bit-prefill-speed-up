@@ -32,6 +32,9 @@ int ggml_metal_op_encode(ggml_metal_op_t ctx, int idx);
 //
 
 // tokens per expert
+// scratch for the packed Q4_0 prefill (rounded activations and their scales), 0 when the packed path is not used
+size_t ggml_metal_op_mul_mat_packed_extra(const struct ggml_tensor * op);
+
 size_t ggml_metal_op_mul_mat_id_extra_tpe(const struct ggml_tensor * op);
 
 // id map [n_tokens, n_expert]
