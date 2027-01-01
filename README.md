@@ -20,10 +20,10 @@
 > same top token 98.9%. Only Q4_0 weights with at least 64 tokens per batch take the new path; everything else is unchanged.
 >
 > The kernel is [`ggml/src/ggml-metal/kernels/mul_mm_packed.metal`](ggml/src/ggml-metal/kernels/mul_mm_packed.metal). Details,
-> benchmark script and the same trick for MLX: [jegeblad/Qwen-vLLM-MLX-4bit-test](https://github.com/jegeblad/Qwen-vLLM-MLX-4bit-test/tree/main/llamacpp).
+> benchmark script and the same trick for MLX: [jegeblad/Qwen-vLLM-MLX-4bit-speed-up](https://github.com/jegeblad/Qwen-vLLM-MLX-4bit-speed-up/tree/main/llamacpp).
 >
 > ```sh
-> git clone -b metal-packed-q4 https://github.com/jegeblad/llama.cpp.git && cd llama.cpp
+> git clone -b metal-packed-q4 https://github.com/jegeblad/llama.cpp-apple-silicon-4bit-prefill-speed-up.git && cd llama.cpp-apple-silicon-4bit-prefill-speed-up
 > cmake -B build -DGGML_METAL=ON -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
 > ./build/bin/llama-server -m model-Q4_0.gguf -ngl 99 -fa on --jinja
 > ```
