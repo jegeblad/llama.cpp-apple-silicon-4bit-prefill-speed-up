@@ -1,23 +1,28 @@
 # llama.cpp
 
 > [!NOTE]
-> **This is the `metal-packed-q4` branch: about 1.35x faster prompt processing (prefill) for Q4_0 models on Apple M1-M4 GPUs.**
+> **This is the `metal-packed-q4` branch: faster prompt processing (prefill) for Q4_0 and Q4_K models on Apple M1-M4 GPUs
+> (1.35x for Q4_0, 1.15-1.2x for Q4_K_M).**
 >
 > Apple GPUs before the M5 have no fast low-precision matrix units: the 8x8 `simdgroup_multiply_accumulate` runs FP32 as fast as
 > FP16. So one FP32 multiply can carry **two 4-bit weights**, `P = (a - 8) + 5792*(b - 8)`, and the accumulated sum is split again
 > every 32 inputs. The activations are rounded per 32 inputs so that both packed sums stay exact in FP32.
 >
-> Measured on an M4 Max (40-core GPU) with Qwen3.8-27B Q4_0, packed path off / on (`GGML_METAL_PACKED_Q4=0` turns it off):
+> Measured on an M4 Max (40-core GPU) with Qwen3.8-27B, packed path off / on (`GGML_METAL_PACKED_Q4=0` turns it off):
 >
 > | Test | Original | Packed | Speed-up |
 > | --- | --- | --- | --- |
-> | One matrix, 2,048 tokens x 5,120 -> 17,408 | 26.4 ms | 18.2 ms (20 TFLOPS effective) | **1.45x** |
-> | `llama-bench` pp512 | 262.4 t/s | 348.8 t/s | **1.33x** |
-> | `llama-bench` pp2048 | 244.4 t/s | 330.2 t/s | **1.35x** |
-> | `llama-bench` tg64 (writing) | 26.3 t/s | 26.4 t/s | unchanged |
+> | Q4_0 matrix, 2,048 tokens x 5,120 -> 17,408 | 26.4 ms | 18.2 ms (20 TFLOPS effective) | **1.45x** |
+> | Q4_K matrix, same size | 27.9 ms | 21.2 ms | **1.32x** |
+> | Q4_0 model, `llama-bench` pp512 / pp2048 | 262 / 244 t/s | 349 / 330 t/s | **1.33x / 1.35x** |
+> | Q4_K_M model, `llama-bench` pp512 / pp2048 | 253 / 226 t/s | 288 / 267 t/s | **1.14x / 1.18x** |
+> | Writing (`llama-bench` tg64) | 26.3 t/s (Q4_0) | 26.4 t/s | unchanged |
 >
-> Accuracy against the original kernel (`llama-perplexity --kl-divergence`): perplexity +0.36%, mean KL divergence 0.0037,
-> same top token 98.9%. Only Q4_0 weights with at least 64 tokens per batch take the new path; everything else is unchanged.
+> Q4_K_M gains less because this file keeps all attention weights in Q8_0 (a third of the weights), which are not packed.
+>
+> Accuracy against the original kernel (`llama-perplexity --kl-divergence`): Q4_0 perplexity +0.36%, mean KL divergence 0.0037,
+> same top token 98.9%; Q4_K_M +0.14%, 0.0030, 99.3%. Only Q4_0/Q4_K weights with at least 64 tokens per batch take the new path;
+> everything else is unchanged.
 >
 > The kernel is [`ggml/src/ggml-metal/kernels/mul_mm_packed.metal`](ggml/src/ggml-metal/kernels/mul_mm_packed.metal). Details,
 > benchmark script and the same trick for MLX: [jegeblad/Qwen-vLLM-MLX-4bit-speed-up](https://github.com/jegeblad/Qwen-vLLM-MLX-4bit-speed-up/tree/main/llamacpp).
@@ -25,7 +30,7 @@
 > ```sh
 > git clone -b metal-packed-q4 https://github.com/jegeblad/llama.cpp-apple-silicon-4bit-prefill-speed-up.git && cd llama.cpp-apple-silicon-4bit-prefill-speed-up
 > cmake -B build -DGGML_METAL=ON -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
-> ./build/bin/llama-server -m model-Q4_0.gguf -ngl 99 -fa on --jinja
+> ./build/bin/llama-server -m model-Q4_0.gguf   # or a Q4_K_M model -ngl 99 -fa on --jinja
 > ```
 
 
